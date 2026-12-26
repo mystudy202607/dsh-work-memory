@@ -60,6 +60,7 @@ window.__ModuleLoader__.load({
 .wm-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 9px; color: var(--wm-muted); font-size: 12px; }
 .wm-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 7px; background: var(--wm-soft); color: var(--wm-muted); font-size: 11px; }
 .wm-badge-gain { color: var(--wm-ok); }
+.wm-badge-auto { color: var(--wm-accent); }
 .wm-empty { color: var(--wm-muted); text-align: center; padding: 34px 14px; border: 1px dashed var(--wm-border); border-radius: 14px; }
 .wm-error { border: 1px solid color-mix(in srgb, var(--wm-bad) 35%, transparent); background: color-mix(in srgb, var(--wm-bad) 7%, var(--wm-base)); color: var(--wm-bad); border-radius: 10px; padding: 9px 12px; margin-bottom: 12px; }
 .wm-loading { color: var(--wm-muted); padding: 40px 0; text-align: center; }
@@ -118,23 +119,25 @@ window.__ModuleLoader__.load({
 			const [error, setError] = useState("");
 			const [tab, setTab] = useState("memories");
 			const [query, setQuery] = useState("");
-			const [kind, setKind] = useState("session");
+			const [kind, setKind] = useState("task");
 			const [title, setTitle] = useState("");
 			const [body, setBody] = useState("");
 			const [saving, setSaving] = useState(false);
 			const [syncing, setSyncing] = useState(false);
 			const autoSynced = useRef(false);
 
-			async function refresh() {
-				setLoading(true);
-				setError("");
+			async function refresh(silent = false) {
+				if (!silent) {
+					setLoading(true);
+					setError("");
+				}
 				try {
 					const data = await getState();
 					setState(data.state);
 				} catch (err) {
-					setError(err instanceof Error ? err.message : String(err));
+					if (!silent) setError(err instanceof Error ? err.message : String(err));
 				} finally {
-					setLoading(false);
+					if (!silent) setLoading(false);
 				}
 			}
 
@@ -154,6 +157,10 @@ window.__ModuleLoader__.load({
 
 			useEffect(() => {
 				void refresh();
+				const timer = setInterval(() => {
+					if (document.visibilityState === "visible") void refresh(true);
+				}, 5000);
+				return () => clearInterval(timer);
 			}, []);
 
 			useEffect(() => {
@@ -175,7 +182,7 @@ window.__ModuleLoader__.load({
 					setState(data.state);
 					setTitle("");
 					setBody("");
-					setKind("session");
+					setKind("task");
 				} catch (err) {
 					setError(err instanceof Error ? err.message : String(err));
 				} finally {
@@ -215,13 +222,14 @@ window.__ModuleLoader__.load({
 			const syncLabel = syncing ? "同步中…" : "同步 B 站";
 			const synced = state?.syncedAt ? `上次同步 ${fmtTime(state.syncedAt)}` : "尚未同步";
 			const syncError = state?.lastSyncError;
+			const autoError = state?.lastAutoError;
 
 			return h("div", { className: "wm-root" },
 				h("div", { className: "wm-shell" },
 					h("header", { className: "wm-head" },
 						h("div", null,
 							h("h1", { className: "wm-title" }, "工作记忆"),
-							h("p", { className: "wm-sub" }, "会话 · 工作收获 · B站成果；数据保存在本机。")
+							h("p", { className: "wm-sub" }, "任务完成后自动提炼；B站成果自动同步；数据保存在本机。")
 						),
 						h("div", { className: "wm-actions" },
 							h("span", { className: "wm-sync-state" + (syncError ? " wm-sync-error" : "") },
@@ -232,6 +240,7 @@ window.__ModuleLoader__.load({
 						)
 					),
 					error ? h("div", { className: "wm-error", role: "alert" }, error) : null,
+					autoError ? h("div", { className: "wm-error", role: "alert" }, `自动提炼失败：${autoError}`) : null,
 					h("div", { className: "wm-tabs" },
 						h("button", { type: "button", className: "wm-tab" + (tab === "memories" ? " wm-tab-active" : ""), onClick: () => setTab("memories") },
 							"记忆", h("span", { className: "wm-tab-count" }, String(state?.memories?.length ?? 0))
@@ -246,6 +255,7 @@ window.__ModuleLoader__.load({
 								h("div", { className: "wm-field", style: { flex: "0 1 150px" } },
 									h("label", { className: "wm-label", htmlFor: "wm-kind" }, "类型"),
 									h("select", { id: "wm-kind", className: "wm-select", value: kind, onChange: (event) => setKind(event.target.value) },
+										h("option", { value: "task" }, "任务纪要"),
 										h("option", { value: "session" }, "会话纪要"),
 										h("option", { value: "gain" }, "工作收获")
 									)
@@ -260,7 +270,7 @@ window.__ModuleLoader__.load({
 								h("textarea", { id: "wm-body", className: "wm-textarea", value: body, maxLength: 5000, onChange: (event) => setBody(event.target.value), placeholder: "记下这个会话的精炼结论或下一次能复用的做法…" })
 							),
 							h("div", { className: "wm-form-end" },
-								h("span", { className: "wm-hint" }, "一条记录只写一件事；下一次会话可以直接搜索。"),
+								h("span", { className: "wm-hint" }, "任务完成后会自动出现在下方；这里只用于手动补记或修正。"),
 								h("button", { type: "button", className: "wm-btn wm-btn-primary", onClick: () => void saveMemory(), disabled: saving }, saving ? "保存中…" : "保存记忆")
 							)
 						),
@@ -268,13 +278,14 @@ window.__ModuleLoader__.load({
 							h("input", { className: "wm-input", type: "search", value: query, onChange: (event) => setQuery(event.target.value), placeholder: "搜索标题或内容…", "aria-label": "搜索工作记忆" })
 						),
 						memories.length === 0
-							? h("div", { className: "wm-empty" }, state?.memories?.length ? "没有匹配的记录" : "还没有记忆。先记下一条会话结论或工作收获。")
+							? h("div", { className: "wm-empty" }, state?.memories?.length ? "没有匹配的记录" : "还没有记录。完成一个任务后会自动出现；也可以手动补记。")
 							: h("div", { className: "wm-list" },
 								memories.map((item) =>
 									h("article", { className: "wm-memory", key: item.id },
 										h("div", { className: "wm-memory-head" },
 											h("div", null,
-												h("span", { className: "wm-badge" + (item.kind === "gain" ? " wm-badge-gain" : "") }, item.kind === "gain" ? "工作收获" : "会话纪要"),
+												h("span", { className: "wm-badge" + (item.kind === "gain" ? " wm-badge-gain" : item.kind === "task" ? " wm-badge-auto" : "") }, item.kind === "gain" ? "工作收获" : item.kind === "task" ? "任务纪要" : "会话纪要"),
+												item.source === "auto" ? h("span", { className: "wm-badge wm-badge-auto", style: { marginLeft: 6 } }, "自动提炼") : null,
 												h("h2", { className: "wm-memory-title", style: { marginTop: 6 } }, item.title)
 											),
 											h("button", { type: "button", className: "wm-btn wm-btn-quiet", onClick: () => void removeMemory(item.id) }, "删除")
