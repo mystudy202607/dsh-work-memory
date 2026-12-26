@@ -243,9 +243,12 @@ const AUTO_SYSTEM = `你是工作记忆提炼器。输入是一个刚完成的�
 要求：
 - 只写这一任务的精华，不写寒暄和工具流水账。
 - 不写“原文件已存在”“读取确认”这类环境性过程细节，除非它是关键证据。
-- 不编造；不确定就写“未验证”。
-- 不包含密钥、Cookie、API key、密码。
+- 不编造；不确定就写“未验证”。只复述输入里明确出现的事实，不要补写输入没有出现的操作、数字、登录或授权结果。
+- 不包含密钥、验证码、2FA/TOTP、Cookie、API key、密码，也不推断或“计算”这些内容。
+- 如果任务只是在指导登录、两步验证、恢复码、账号授权、粘贴凭证：输出 {"skip":true}，不要记录。
 - 标题要具体、可搜索；不要写“任务总结”“会话纪要”这类空话。`;
+
+const AUTO_SENSITIVE = /(验证码|二次验证|两步验证|2FA|TOTP|恢复码|密钥|密码|Cookie|SESSDATA|bili_jct|access[_ -]?token|api[_ -]?key|登录成功|登录失败)/i;
 
 let summaryQueue = Promise.resolve();
 const summaryInFlight = new Set();
@@ -329,7 +332,7 @@ function parseAutoSummary(text) {
   return { skip: false, title: title.slice(0, 80), body: body.slice(0, 600) };
 }
 
-async function callSummaryModel(ctx, transcript) {
+async function callSummaryModel(ctx, transcript, maxTokens = 700) {
   const llm = typeof ctx.get === 'function' ? ctx.get('llm') : ctx.llm;
   const modelService = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : ctx.agentDefaultModel;
   const selection = modelService?.currentSelection?.();
@@ -344,6 +347,10 @@ async function callSummaryModel(ctx, transcript) {
     const stream = llm.stream({
       provider: selection.provider,
       model: selection.model,
+      // The DSH default model may currently be set to high/max reasoning.
+      // Automatic summaries must reserve their whole budget for the JSON
+      // answer, so explicitly turn reasoning off.
+      reasoningEffort: 'off',
       system: AUTO_SYSTEM,
       messages: [
         {
@@ -352,7 +359,7 @@ async function callSummaryModel(ctx, transcript) {
         },
       ],
       temperature: 0.15,
-      maxTokens: 700,
+      maxTokens,
       signal: controller.signal,
     });
     for await (const chunk of stream) {
@@ -369,9 +376,34 @@ async function callSummaryModel(ctx, transcript) {
     clearTimeout(timer);
   }
   const result = text.trim();
-  if (!result) throw new Error('模型没有返回自动摘要');
+  if (!result) {
+    throw new Error(`模型没有返回自动摘要${finishKind ? `（finish=${finishKind}）` : ''}`);
+  }
   if (finishKind === 'max-tokens') throw new Error('自动摘要输出被截断');
   return result;
+}
+
+async function extractAutoSummary(ctx, transcript) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const input = attempt === 0 ? transcript : (transcript.length > 6000 ? transcript.slice(-6000) : transcript);
+    const maxTokens = attempt === 0 ? 700 : 1000;
+    try {
+      const raw = await callSummaryModel(ctx, input, maxTokens);
+      const parsed = parseAutoSummary(raw);
+      if (!parsed) throw new Error('自动摘要输出不是合法 JSON');
+      if (parsed.skip) return parsed;
+      if (AUTO_SENSITIVE.test(`${parsed.title}\n${parsed.body}`)) {
+        console.warn('[work-memory] auto summary skipped: sensitive login/credential content');
+        return { skip: true };
+      }
+      return parsed;
+    } catch (error) {
+      lastError = error;
+      console.warn(`[work-memory] auto summary attempt ${attempt + 1} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw lastError ?? new Error('自动摘要失败');
 }
 
 async function summarizeTask(ctx, task) {
@@ -380,9 +412,7 @@ async function summarizeTask(ctx, task) {
   if (before.memories.some((item) => item.autoKey === task.key)) return;
   summaryInFlight.add(task.key);
   try {
-    const raw = await callSummaryModel(ctx, task.transcript);
-    const parsed = parseAutoSummary(raw);
-    if (!parsed) throw new Error('自动摘要输出不是合法 JSON');
+    const parsed = await extractAutoSummary(ctx, task.transcript);
     if (parsed.skip) return;
     await serialize(async () => {
       const state = await loadState();
