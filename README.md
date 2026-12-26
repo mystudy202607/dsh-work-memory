@@ -14,10 +14,11 @@ DSH 左侧栏极简工作记忆：每个完成的任务自动提炼精华，自�
 ## 安装
 
 ```powershell
-& 'C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd' plugin --profile desktop add link:D:\Sam\dsh-work-memory
+git clone https://github.com/mystudy202607/dsh-work-memory.git
+dsh plugin --profile desktop add link:<克隆目录>\dsh-work-memory
 ```
 
-安装后刷新/重载 DSH 客户端。左侧栏出现「工作记忆」即成功。
+安装后刷新/重载 DSH 客户端。左侧栏出现「工作记忆」即成功。需要在 DSH 中已配置可用的默认模型，自动提炼才会工作。
 
 ## 自动提炼
 
@@ -30,11 +31,17 @@ DSH 左侧栏极简工作记忆：每个完成的任务自动提炼精华，自�
 ## 数据
 
 - 状态文件：`~/.dsh/storages/work-memory/state.json`
-- 同步凭据：只读本机 `~/.codex/skills/v2rayn-node-test/web/data/bili_cookies.json`；可用 `WORK_MEMORY_BILI_COOKIES` 指定，Cookie 不落盘。
+- 同步凭据：默认读取作者本机 `~/.codex/skills/v2rayn-node-test/web/data/bili_cookies.json`；其他环境请用 `WORK_MEMORY_BILI_COOKIES` 指定自己的 B 站 Cookie JSON。Cookie 不写入插件状态。
 - B 站接口只读，不自动上传/修改/删除视频。
 
 ## 当前边界
 
 - 每次“完成的 DSH turn”算一个任务；被中止/失败的任务不自动记录。
 - 自动提炼依赖 DSH 默认模型；模型不可用或输出异常时页面显示失败原因。
-- 成果同步覆盖当前 B 站账号全部历史视频（84 条）。
+- 自动提炼只记录结论与证据摘要，不替代对原始材料的核对；自动记忆也不是自动把全文塞回模型上下文。
+- 成果同步覆盖当前 B 站账号全部历史视频（作者本机实测 84 条；数量随账号变化）。
+- 自动提炼和自动同步都只在你本机运行；需要自行配置 DSH 与 B 站登录态，不要提交 Cookie、凭证或真实聊天记录。
+
+## 许可
+
+MIT。见 [LICENSE](LICENSE)。
