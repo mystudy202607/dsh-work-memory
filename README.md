@@ -2,6 +2,8 @@
 
 DSH 左侧栏极简工作记忆：每个完成的任务自动提炼精华，自动同步 B 站历史视频。
 
+演示视频：[2 分钟实测](https://www.bilibili.com/video/BV1KhSEzBESu)
+
 ## 功能
 
 - 左侧栏入口「工作记忆」。
