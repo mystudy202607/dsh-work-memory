@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +15,13 @@ const COOKIE_CANDIDATES = [
   join(homedir(), '.codex', 'skills', 'v2rayn-node-test', 'web', 'data', 'bili_cookies.json'),
 ].filter(Boolean);
 
+const PLAN_CANDIDATES = [
+  process.env.WORK_MEMORY_PLAN_FILE,
+  join(homedir(), '.dsh', 'storages', 'work-memory', 'plan.md'),
+  'D:\\Sam\\YouTube\\技术类\\瑜伽\\B站\\B站内容引擎_滚动计划.md',
+].filter(Boolean);
+const PLAN_ACTIONS = ['做资产', '用资产做视频', '外部选题', '数据复盘/续集'];
+
 let writeQueue = Promise.resolve();
 function serialize(task) {
   const run = writeQueue.then(task, task);
@@ -23,17 +30,31 @@ function serialize(task) {
 }
 
 function emptyState() {
-  return { version: 1, memories: [], artifacts: [], syncedAt: null, lastSyncError: null, lastAutoError: null };
+  return {
+    version: 1,
+    memories: [],
+    artifacts: [],
+    syncedAt: null,
+    lastSyncError: null,
+    lastAutoError: null,
+    plan: { selectedAction: '', selectedAt: null, done: false, completedAt: null },
+    ideas: [],
+    seenMessageIds: [],
+  };
 }
 
 async function loadState() {
   try {
     const raw = JSON.parse(await readFile(STATE_FILE, 'utf8'));
+    const base = emptyState();
     return {
-      ...emptyState(),
+      ...base,
       ...raw,
       memories: Array.isArray(raw.memories) ? raw.memories : [],
       artifacts: Array.isArray(raw.artifacts) ? raw.artifacts : [],
+      plan: { ...base.plan, ...(raw.plan && typeof raw.plan === 'object' ? raw.plan : {}) },
+      ideas: Array.isArray(raw.ideas) ? raw.ideas : [],
+      seenMessageIds: Array.isArray(raw.seenMessageIds) ? raw.seenMessageIds : [],
     };
   } catch {
     return emptyState();
@@ -109,8 +130,10 @@ const BILI_HEADERS = {
   'accept-language': 'zh-CN,zh;q=0.9',
 };
 
-async function fetchJson(url, cookie) {
-  const response = await fetch(url, { headers: { ...BILI_HEADERS, cookie } });
+const MESSAGE_HEADERS = { ...BILI_HEADERS, referer: 'https://message.bilibili.com/' };
+
+async function fetchJson(url, cookie, headers = BILI_HEADERS) {
+  const response = await fetch(url, { headers: { ...headers, cookie } });
   if (!response.ok) throw new Error(`B 站接口 HTTP ${response.status}`);
   const data = await response.json();
   if (data?.code !== 0) throw new Error(`B 站接口 ${data?.code ?? '未知'}：${data?.message ?? '请求失败'}`);
@@ -164,6 +187,233 @@ async function syncBilibili() {
     await saveState(state);
     return state;
   });
+}
+
+function findPlanFile() {
+  return PLAN_CANDIDATES.find((file) => existsSync(file)) ?? PLAN_CANDIDATES[0] ?? null;
+}
+
+function parsePlanSections(markdown) {
+  const sections = [];
+  let current = null;
+  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      if (current) sections.push(current);
+      current = { title: heading[1].trim(), lines: [] };
+      continue;
+    }
+    if (!current) {
+      if (!line.trim()) continue;
+      current = { title: '概览', lines: [] };
+    }
+    current.lines.push(line);
+  }
+  if (current) sections.push(current);
+  return sections
+    .map((section) => ({ title: section.title, body: section.lines.join('\n').trim() }))
+    .filter((section) => section.title || section.body);
+}
+
+async function readPlan() {
+  const file = findPlanFile();
+  if (!file) return { ok: false, actions: PLAN_ACTIONS, error: '未配置滚动计划文件' };
+  try {
+    const raw = await readFile(file, 'utf8');
+    const info = await stat(file);
+    return {
+      ok: true,
+      path: file,
+      updatedAt: info.mtime.toISOString(),
+      actions: PLAN_ACTIONS,
+      sections: parsePlanSections(raw),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      path: file,
+      actions: PLAN_ACTIONS,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function selectPlanAction(body) {
+  const action = String(body?.action ?? '').trim();
+  if (!PLAN_ACTIONS.includes(action)) throw new Error('未知的本周动作');
+  return serialize(async () => {
+    const state = await loadState();
+    state.plan = {
+      selectedAction: action,
+      selectedAt: new Date().toISOString(),
+      done: false,
+      completedAt: null,
+    };
+    await saveState(state);
+    return state;
+  });
+}
+
+async function completePlanAction() {
+  return serialize(async () => {
+    const state = await loadState();
+    if (!state.plan?.selectedAction) throw new Error('先选择本周动作');
+    state.plan.done = true;
+    state.plan.completedAt = new Date().toISOString();
+    await saveState(state);
+    return state;
+  });
+}
+
+async function saveIdea(body) {
+  const title = String(body?.title ?? '').trim();
+  if (!title) throw new Error('选题标题不能为空');
+  const text = String(body?.body ?? '').trim();
+  const url = String(body?.url ?? '').trim();
+  const source = String(body?.source ?? '').trim();
+  const sourceId = String(body?.sourceId ?? '').trim();
+  return serialize(async () => {
+    const state = await loadState();
+    if (sourceId && state.ideas.some((item) => item.sourceId === sourceId)) return state;
+    state.ideas.unshift({
+      id: randomUUID(),
+      title: title.slice(0, 200),
+      body: text.slice(0, 2000),
+      url: url.slice(0, 1000),
+      source: source.slice(0, 100),
+      sourceId: sourceId.slice(0, 300),
+      createdAt: new Date().toISOString(),
+    });
+    state.ideas = state.ideas.slice(0, 100);
+    await saveState(state);
+    return state;
+  });
+}
+
+async function markMessagesSeen(body) {
+  const ids = Array.isArray(body?.ids) ? body.ids.map((id) => String(id)).filter(Boolean).slice(0, 200) : [];
+  if (ids.length === 0) return loadState();
+  return serialize(async () => {
+    const state = await loadState();
+    const merged = new Set([...(state.seenMessageIds ?? []), ...ids]);
+    state.seenMessageIds = [...merged].slice(-500);
+    await saveState(state);
+    return state;
+  });
+}
+
+function cleanText(value) {
+  return String(value ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseJsonMaybe(value) {
+  if (typeof value !== 'string') return value && typeof value === 'object' ? value : null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeMessageUrl(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return 'https://message.bilibili.com/';
+  if (raw.startsWith('//')) return `https:${raw}`;
+  if (raw.startsWith('/')) return `https://www.bilibili.com${raw}`;
+  return raw;
+}
+
+function normalizeFeedItem(item, kind) {
+  const source = item?.item ?? {};
+  const user = item?.user ?? {};
+  const id = item?.id ?? item?.reply_id ?? item?.rpid ?? item?.seq ?? item?.ctime ?? `${kind}-${Math.random().toString(36).slice(2)}`;
+  const time = item?.reply_time ?? item?.time ?? item?.ctime ?? item?.session_ts ?? null;
+  return {
+    id: `${kind}:${id}`,
+    kind,
+    kindLabel: kind === 'reply' ? '回复' : kind === 'at' ? '@我' : kind === 'system' ? '系统' : kind === 'like' ? '赞' : '消息',
+    user: cleanText(user?.nickname ?? user?.name ?? item?.uname ?? 'B站'),
+    title: cleanText(source?.title ?? item?.title ?? source?.source_content ?? item?.source_content ?? ''),
+    body: cleanText(item?.reply_content ?? item?.content ?? item?.message ?? item?.title ?? ''),
+    url: normalizeMessageUrl(source?.uri ?? item?.uri ?? item?.jump_uri ?? item?.url),
+    time,
+    unread: 0,
+  };
+}
+
+function normalizeDmSession(session) {
+  const content = parseJsonMaybe(session?.last_msg?.content) ?? {};
+  const time = session?.session_ts ?? session?.last_msg?.timestamp ?? null;
+  return {
+    id: `dm:${session?.talker_id ?? ''}:${time ?? ''}`,
+    kind: 'dm',
+    kindLabel: '私信',
+    user: cleanText(session?.account_info?.name ?? `MID ${session?.talker_id ?? ''}`),
+    title: cleanText(content?.title ?? content?.text ?? session?.account_info?.name ?? '私信'),
+    body: cleanText(content?.text ?? content?.content ?? content?.title ?? ''),
+    url: normalizeMessageUrl(content?.jump_uri ?? 'https://message.bilibili.com/'),
+    time,
+    unread: Number(session?.unread_count ?? 0),
+  };
+}
+
+async function fetchBilibiliMessages() {
+  const cookie = readCookies();
+  const requests = [
+    ['reply', 'https://api.bilibili.com/x/msgfeed/reply?platform=web&build=0&mobi_app=web'],
+    ['at', 'https://api.bilibili.com/x/msgfeed/at?platform=web&build=0&mobi_app=web'],
+    ['like', 'https://api.bilibili.com/x/msgfeed/like?platform=web&build=0&mobi_app=web'],
+    ['system', 'https://message.bilibili.com/x/sys-msg/query_user_notify?build=0&mobi_app=web'],
+    ['unread', 'https://api.bilibili.com/x/msgfeed/unread?build=0&mobi_app=web'],
+    ['dm', 'https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions?session_type=1&group_id=0&build=0&mobi_app=web'],
+  ];
+  const results = await Promise.allSettled(
+    requests.map(([, url]) => fetchJson(url, cookie, MESSAGE_HEADERS)),
+  );
+  const byName = {};
+  const errors = [];
+  results.forEach((result, index) => {
+    const [name] = requests[index];
+    if (result.status === 'fulfilled') byName[name] = result.value;
+    else errors.push({ endpoint: name, error: result.reason instanceof Error ? result.reason.message : String(result.reason) });
+  });
+  if (Object.keys(byName).length === 0 && errors.length > 0) {
+    throw new Error(errors.map((item) => `${item.endpoint}: ${item.error}`).join('; '));
+  }
+
+  const items = [];
+  for (const item of byName.reply?.data?.items ?? []) items.push(normalizeFeedItem(item, 'reply'));
+  for (const item of byName.at?.data?.items ?? []) items.push(normalizeFeedItem(item, 'at'));
+  for (const item of byName.system?.data?.system_notify_list ?? []) items.push(normalizeFeedItem(item, 'system'));
+  const dmSessions = byName.dm?.data?.session_list ?? [];
+  for (const session of dmSessions) items.push(normalizeDmSession(session));
+  const likeData = byName.like?.data ?? {};
+  const likeLatest = Array.isArray(likeData.latest) ? likeData.latest[0] : likeData.latest;
+  if (likeLatest && (likeLatest.item || likeLatest.title || likeLatest.users)) {
+    items.push(normalizeFeedItem(likeLatest, 'like'));
+  }
+  items.sort((left, right) => (Number(right.time) || 0) - (Number(left.time) || 0));
+
+  const unread = byName.unread?.data ?? {};
+  const counts = {
+    reply: Number(unread.recv_reply ?? unread.reply ?? 0),
+    at: Number(unread.at ?? 0),
+    like: Number(unread.recv_like ?? unread.like ?? 0),
+    system: Number(unread.sys_msg ?? 0),
+    up: Number(unread.up ?? 0),
+    dm: dmSessions.reduce((sum, session) => sum + Number(session?.unread_count ?? 0), 0),
+  };
+  counts.total = counts.reply + counts.at + counts.like + counts.system + counts.dm;
+
+  return {
+    fetchedAt: new Date().toISOString(),
+    counts,
+    items: items.slice(0, 40),
+    errors,
+  };
 }
 
 const MEMORY_KINDS = new Set(['session', 'gain', 'task']);
@@ -228,6 +478,39 @@ async function handleApi(req, res) {
         await serialize(() => saveState(state));
         sendJson(res, 502, { ok: false, error: message, state });
       }
+      return;
+    }
+    if (req.method === 'GET' && path === '/plan') {
+      const state = await loadState();
+      sendJson(res, 200, { ok: true, plan: await readPlan(), state });
+      return;
+    }
+    if (req.method === 'POST' && path === '/plan/select') {
+      sendJson(res, 200, { ok: true, state: await selectPlanAction(await readJson(req)) });
+      return;
+    }
+    if (req.method === 'POST' && path === '/plan/complete') {
+      sendJson(res, 200, { ok: true, state: await completePlanAction() });
+      return;
+    }
+    if (req.method === 'POST' && path === '/idea') {
+      sendJson(res, 200, { ok: true, state: await saveIdea(await readJson(req)) });
+      return;
+    }
+    if (req.method === 'GET' && path === '/messages') {
+      try {
+        const messages = await fetchBilibiliMessages();
+        const state = await loadState();
+        const seen = new Set(state.seenMessageIds ?? []);
+        for (const item of messages.items) item.seen = seen.has(item.id);
+        sendJson(res, 200, { ok: true, ...messages, seenMessageIds: state.seenMessageIds ?? [] });
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
+    if (req.method === 'POST' && path === '/messages/seen') {
+      sendJson(res, 200, { ok: true, state: await markMessagesSeen(await readJson(req)) });
       return;
     }
     sendJson(res, 404, { ok: false, error: '接口不存在' });
