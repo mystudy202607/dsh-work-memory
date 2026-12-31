@@ -8,7 +8,7 @@ DSH 左侧栏工作记忆：最新 B 站消息、滚动计划、任务记忆和 
 
 - 左侧栏入口「工作记忆」。
 - **最新消息**：聚合 B 站回复、@、赞、系统通知和私信会话；显示 B 站未读数；可刷新、本地已看、打开原消息；可以把一条消息加入“选题盒子”。
-- **滚动计划**：读取滚动计划 Markdown，显示目标、每周循环、资产、后备清单、内容菜单和下一步；可选本周动作、标记完成，周六自动任务会优先读取。
+- **滚动计划**：读取滚动计划 Markdown，显示目标、每周循环、资产、后备清单、内容菜单和下一步；显示 AI 本周动作、原因、决定时间和完成状态；由周六自动任务写入，不再让用户从四个选项中选择。
 - **记忆**：任务纪要 / 会话纪要 / 工作收获；可搜索、删除；手动补记只用于修正。
 - **B站成果**：同步账号全部历史视频（BVID、标题、简介、标签、状态、时长、播放/点赞）。
 - 任务完成后自动提炼；寒暄/无实质任务自动跳过。
@@ -25,7 +25,7 @@ D:\Sam\YouTube\技术类\瑜伽\B站\B站内容引擎_滚动计划.md
 
 也可以用环境变量 `WORK_MEMORY_PLAN_FILE` 指向任意 Markdown 文件；或把计划放到 `~/.dsh/storages/work-memory/plan.md`。插件按顺序查找：环境变量 → `~/.dsh/storages/work-memory/plan.md` → 上述默认路径。
 
-在「滚动计划」里点选的「本周动作」会写入 `~/.dsh/storages/work-memory/state.json` 的 `plan.selectedAction`，供周六自动任务读取；点「标记完成」写 `plan.done`。
+周六自动任务会把 AI 决定的 `plan.selectedAction`、`plan.reason`、`plan.selectedAt` 写入 `~/.dsh/storages/work-memory/state.json`；完成后写 `plan.done` 和 `plan.completedAt`。面板只显示，不要求用户选择。
 
 ## 安装
 

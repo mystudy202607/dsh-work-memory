@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
 		const h = React.createElement;
 		const PANEL_ID = "work-memory";
 		const API = "/work-memory/api";
-		const FALLBACK_ACTIONS = ["做资产", "用资产做视频", "外部选题", "数据复盘/续集"];
 
 		const CSS = `
 .wm-root {
@@ -198,7 +197,6 @@ window.__ModuleLoader__.load({
 			const [planData, setPlanData] = useState(null);
 			const [planLoading, setPlanLoading] = useState(false);
 			const [planError, setPlanError] = useState("");
-			const [planBusy, setPlanBusy] = useState(false);
 			const autoSynced = useRef(false);
 
 			async function refresh(silent = false) {
@@ -353,32 +351,6 @@ window.__ModuleLoader__.load({
 				}
 			}
 
-			async function selectAction(action) {
-				setPlanBusy(true);
-				setError("");
-				try {
-					const data = await post("plan/select", { action });
-					setState(data.state);
-				} catch (err) {
-					setError(err instanceof Error ? err.message : String(err));
-				} finally {
-					setPlanBusy(false);
-				}
-			}
-
-			async function completeAction() {
-				setPlanBusy(true);
-				setError("");
-				try {
-					const data = await post("plan/complete", {});
-					setState(data.state);
-				} catch (err) {
-					setError(err instanceof Error ? err.message : String(err));
-				} finally {
-					setPlanBusy(false);
-				}
-			}
-
 			const normalizedQuery = query.trim().toLowerCase();
 			const memories = useMemo(() => {
 				const list = state?.memories ?? [];
@@ -435,7 +407,7 @@ window.__ModuleLoader__.load({
 					autoError ? h("div", { className: "wm-error", role: "alert" }, `自动提炼失败：${autoError}`) : null,
 					h("div", { className: "wm-tabs" },
 						tabButton("messages", "最新消息", messages ? (messageCounts?.total ?? 0) : "…"),
-						tabButton("plan", "滚动计划", planDone ? "已完成" : selectedAction ? "已选" : null),
+						tabButton("plan", "滚动计划", planDone ? "已完成" : selectedAction ? "AI 已选" : null),
 						tabButton("memories", "记忆", state?.memories?.length ?? 0),
 						tabButton("artifacts", "B站成果", state?.artifacts?.length ?? 0)
 					),
@@ -449,9 +421,9 @@ window.__ModuleLoader__.load({
 								) : null
 							),
 							h("div", { className: "wm-dash-card" },
-								h("div", { className: "wm-dash-label" }, "本周动作"),
-								h("div", { className: "wm-dash-number wm-dash-text" }, selectedAction || "未选"),
-								h("button", { type: "button", className: "wm-btn wm-btn-small", onClick: () => setTab("plan") }, selectedAction ? "查看计划" : "去选")
+								h("div", { className: "wm-dash-label" }, "AI 本周动作"),
+								h("div", { className: "wm-dash-number wm-dash-text" }, selectedAction || "等待 AI 决定"),
+								h("button", { type: "button", className: "wm-btn wm-btn-small", onClick: () => setTab("plan") }, "查看计划")
 							)
 						),
 						h("div", { className: "wm-two-col" },
@@ -511,28 +483,24 @@ window.__ModuleLoader__.load({
 							),
 							planError ? h("div", { className: "wm-error", role: "alert" }, planError) : null,
 							!planData?.ok && !planError ? h("div", { className: "wm-warning" }, planData?.error ? `计划文件读不到：${planData.error}` : "计划文件读不到。") : null,
-							h("h3", { className: "wm-plan-title", style: { fontSize: 14 } }, "本周动作"),
-							h("p", { className: "wm-hint" }, "点一个，写进 state.plan；周六自动任务会先读它。"),
-							h("div", { className: "wm-plan-actions" },
-								(planData?.actions ?? FALLBACK_ACTIONS).map((action) =>
-									h("button", {
-										key: action,
-										type: "button",
-										className: "wm-btn" + (selectedAction === action ? " wm-btn-primary" : ""),
-										onClick: () => void selectAction(action),
-										disabled: planBusy,
-									}, action)
+							h("h3", { className: "wm-plan-title", style: { fontSize: 14 } }, "AI 本周动作"),
+							h("p", { className: "wm-hint" }, "由周六自动任务根据数据、对标和 GitHub 发现决定；你不用选。"),
+							h("div", { className: "wm-dash-card", style: { marginBottom: 0 } },
+								h("div", { className: "wm-dash-label" }, "当前决定"),
+								h("div", { className: "wm-dash-number wm-dash-text" }, selectedAction || "等待 AI 决定"),
+								!selectedAction ? h("div", { className: "wm-dash-detail" }, "周六自动任务会写入决定。") : null,
+								state?.plan?.reason ? h("div", { className: "wm-dash-detail" }, `原因：${state.plan.reason}`) : null,
+								h("div", { className: "wm-meta" },
+									state?.plan?.selectedAt ? h("span", null, `决定时间：${fmtTime(state.plan.selectedAt)}`) : null,
+									planDone ? h("span", { className: "wm-badge wm-badge-gain" }, "已完成") : null,
+									state?.plan?.completedAt ? h("span", null, `完成时间：${fmtTime(state.plan.completedAt)}`) : null
 								)
-							),
-							h("div", { className: "wm-form-end" },
-								h("span", { className: "wm-hint" }, selectedAction ? `当前：${selectedAction}${planDone ? "（已完成）" : ""}` : "还没选本周动作。"),
-								h("button", { type: "button", className: "wm-btn wm-btn-primary", onClick: () => void completeAction(), disabled: planBusy || !selectedAction || planDone }, planDone ? "已完成" : "标记完成")
 							)
 						),
 						h("div", { className: "wm-card" },
 							h("div", { className: "wm-mini-head" },
 								h("h2", { className: "wm-mini-title" }, "选题盒子"),
-								h("span", { className: "wm-hint" }, ideas.length ? `${ideas.length} 个` : "从消息里加入")
+								h("span", { className: "wm-hint" }, ideas.length ? `${ideas.length} 个` : "从消息加入，AI 会参考")
 							),
 							ideas.length === 0 ? h("div", { className: "wm-empty", style: { padding: "14px 8px" } }, "还没有选题。去「最新消息」点“加入选题”。") :
 								ideas.map((idea) => h("div", { className: "wm-idea", key: idea.id },

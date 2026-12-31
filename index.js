@@ -37,7 +37,7 @@ function emptyState() {
     syncedAt: null,
     lastSyncError: null,
     lastAutoError: null,
-    plan: { selectedAction: '', selectedAt: null, done: false, completedAt: null },
+    plan: { selectedAction: '', selectedAt: null, done: false, completedAt: null, reason: '' },
     ideas: [],
     seenMessageIds: [],
   };
@@ -240,6 +240,7 @@ async function readPlan() {
 
 async function selectPlanAction(body) {
   const action = String(body?.action ?? '').trim();
+  const reason = String(body?.reason ?? '').trim().slice(0, 500);
   if (!PLAN_ACTIONS.includes(action)) throw new Error('未知的本周动作');
   return serialize(async () => {
     const state = await loadState();
@@ -248,6 +249,7 @@ async function selectPlanAction(body) {
       selectedAt: new Date().toISOString(),
       done: false,
       completedAt: null,
+      reason,
     };
     await saveState(state);
     return state;
